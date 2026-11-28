@@ -98,4 +98,23 @@ public sealed class BattleHistoryRepository
         entries.Clear();
         Save();
     }
+
+    /// <summary>回查到真实回放后回填,避免下次再扫描目录。</summary>
+    public void UpdateReplayPath(DateTimeOffset startTime, string replayPath)
+    {
+        if (startTime == DateTimeOffset.MinValue)
+        {
+            return;
+        }
+
+        foreach (BattleHistoryEntry entry in entries)
+        {
+            if (entry.StartTime == startTime && entry.ReplayPath != replayPath)
+            {
+                entry.ReplayPath = replayPath;
+                Save();
+                return;
+            }
+        }
+    }
 }

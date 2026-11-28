@@ -51,7 +51,34 @@ public sealed class BattleIntakeTests
         }
     }
 
-    private static Battle OnePlayerBattle() => new()
+    private sealed class HiddenProfileTransport : IVortexTransport
+    {
+        public string BuildUrl(string host, string path) => host + path;
+
+        public Task<string> GetAsync(string url, CancellationToken cancellationToken)
+        {
+            if (url.Contains("/search/", StringComparison.Ordinal))
+            {
+                return Task.FromResult(
+                    """{"status":"ok","data":[{"spa_id":4242,"name":"Hidden"}]}""");
+            }
+
+            return Task.FromResult("""{"status":"ok","data":{"4242":{"hidden":true}}}""");
+        }
+
+        public Task<string?> GetOptionalAsync(string url, CancellationToken cancellationToken)
+        {
+            if (url.Contains("/clans/", StringComparison.Ordinal))
+            {
+                return Task.FromResult<string?>(
+                    """{"status":"ok","data":{"clan":{"tag":"ABC"}}}""");
+            }
+
+            return Task.FromResult<string?>(null);
+        }
+    }
+
+    private static Battle OnePlayerBattle(string name = "Player") => new()
     {
         MatchGroup = "pvp",
         GameMode = "pvp",
@@ -66,7 +93,7 @@ public sealed class BattleIntakeTests
         {
             new Participant
             {
-                Name = "Player",
+                Name = name,
                 Relation = Relation.Self,
                 ShipId = "1",
                 RawId = 100,
@@ -102,5 +129,19 @@ public sealed class BattleIntakeTests
         Participant participant = battle.Participants[0];
         Assert.False(participant.Statistics.IsAvailable);
         Assert.True(participant.Statistics.IsError);
+    }
+
+    [Fact]
+    public async Task Enrich_HiddenProfile_StillFetchesClanTag()
+    {
+        Battle battle = OnePlayerBattle("Hidden");
+        var intake = new BattleIntake(new VortexStatsSource(new HiddenProfileTransport()), new SeaMonkeysSettings());
+
+        await intake.EnrichAsync(battle, Server.Asia);
+
+        Participant participant = battle.Participants[0];
+        Assert.True(participant.Statistics.IsHidden);
+        Assert.False(participant.Statistics.IsAvailable);
+        Assert.Equal("[ABC]", participant.ClanTag);
     }
 }

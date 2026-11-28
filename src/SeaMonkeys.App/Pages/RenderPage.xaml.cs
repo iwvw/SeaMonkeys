@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
+using SeaMonkeys.Core.Servers;
 
 namespace SeaMonkeys.App.Pages;
 
@@ -53,7 +54,8 @@ public sealed partial class RenderPage : Page, INotifyPropertyChanged
         {
             historyOptions.Add(new HistoryOption(
                 $"{(entry.StartTime == DateTimeOffset.MinValue ? "时间未知" : entry.StartTime.ToLocalTime().ToString("yyyy-MM-dd HH:mm"))} · {entry.MapName} · {entry.Mode}",
-                entry.ReplayPath));
+                entry.ReplayPath,
+                entry.StartTime));
         }
 
         HistoryBox.ItemsSource = null;
@@ -66,7 +68,8 @@ public sealed partial class RenderPage : Page, INotifyPropertyChanged
 
         // 自动选中第一个带有效回放的历史对局；SelectionChanged 会触发预览。
         HistoryOption? first = historyOptions.FirstOrDefault(
-            o => !string.IsNullOrWhiteSpace(o.ReplayPath) && File.Exists(o.ReplayPath));
+                o => ReplayFileLocator.IsReplayFile(o.ReplayPath) && File.Exists(o.ReplayPath))
+            ?? historyOptions.FirstOrDefault(o => !string.IsNullOrWhiteSpace(o.ReplayPath));
         if (first is not null)
         {
             HistoryBox.SelectedItem = first;
@@ -127,16 +130,33 @@ public sealed partial class RenderPage : Page, INotifyPropertyChanged
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(option.ReplayPath) || !File.Exists(option.ReplayPath))
+        string? gamePath = AppSettings.Current.GamePath;
+        if (string.IsNullOrWhiteSpace(gamePath) || !Directory.Exists(gamePath))
+        {
+            gamePath = GameLocator.FindGamePath();
+        }
+
+        string? replay = ReplayFileLocator.Resolve(option.ReplayPath, option.StartTime, gamePath);
+        if (replay is null)
         {
             selectedReplayPath = null;
-            SourceText.Text = "该记录未保存回放路径，请手动导入";
+            SourceText.Text = "该局还没有可渲染的回放文件(对局结束后才生成),请稍后再试或手动导入";
             InvalidatePreview();
+            RenderStatusText.Text = "该局暂无可用回放文件,请打完这局后再试,或手动导入";
+            PreviewPlaceholder.Text = "该局暂无回放文件";
+            PreviewPlaceholder.Visibility = Visibility.Visible;
+            PreviewImage.Visibility = Visibility.Collapsed;
             return;
         }
 
-        selectedReplayPath = option.ReplayPath;
-        SourceText.Text = option.ReplayPath;
+        if (!string.Equals(replay, option.ReplayPath, StringComparison.Ordinal))
+        {
+            option.ReplayPath = replay;
+            BattleHistoryRepository.Current.UpdateReplayPath(option.StartTime, replay);
+        }
+
+        selectedReplayPath = replay;
+        SourceText.Text = replay;
         InvalidatePreview();
         _ = PreviewAsync();
     }
@@ -611,8 +631,14 @@ public sealed partial class RenderPage : Page, INotifyPropertyChanged
         return null;
     }
 
-    private sealed record HistoryOption(string Display, string ReplayPath)
+    private sealed class HistoryOption(string display, string replayPath, DateTimeOffset startTime)
     {
+        public string Display { get; } = display;
+
+        public string ReplayPath { get; set; } = replayPath;
+
+        public DateTimeOffset StartTime { get; } = startTime;
+
         public override string ToString() => Display;
     }
 }

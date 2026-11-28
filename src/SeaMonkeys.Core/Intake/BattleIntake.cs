@@ -217,6 +217,7 @@ public sealed class BattleIntake
         if (!account.IsAvailable)
         {
             participant.Statistics = account.IsHidden ? PlayerStatistics.Hidden : PlayerStatistics.Unavailable;
+            participant.ClanTag = await source.GetClanTagAsync(server, accountId, cancellationToken);
             return;
         }
 
